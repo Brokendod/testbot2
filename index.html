@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🎯 Polymarket Arbitrage Scanner</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            color: #eee;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container { max-width: 1200px; margin: 0 auto; }
+        header { text-align: center; padding: 30px 0; margin-bottom: 30px; }
+        h1 {
+            font-size: 2.2em;
+            background: linear-gradient(90deg, #00d9ff, #00ff88);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .subtitle { color: #888; margin-top: 10px; }
+        .controls {
+            display: flex; gap: 15px; justify-content: center;
+            flex-wrap: wrap; margin-bottom: 25px;
+            padding: 15px; background: rgba(255,255,255,0.05); border-radius: 10px;
+        }
+        input, select {
+            padding: 10px 15px; border: 1px solid #444; border-radius: 8px;
+            background: #1a1a2e; color: #fff; font-size: 14px;
+        }
+        button {
+            padding: 12px 25px; border: none; border-radius: 8px;
+            font-size: 15px; font-weight: bold; cursor: pointer;
+            background: linear-gradient(90deg, #00d9ff, #00ff88); color: #000;
+        }
+        button:hover { transform: scale(1.03); }
+        button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+        .stats {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 15px; margin-bottom: 25px;
+        }
+        .stat-card {
+            background: rgba(255,255,255,0.05); padding: 15px;
+            border-radius: 10px; text-align: center;
+        }
+        .stat-value { font-size: 1.8em; font-weight: bold; color: #00ff88; }
+        .stat-label { color: #888; font-size: 0.9em; }
+        .loading { text-align: center; padding: 40px; color: #888; }
+        .spinner {
+            width: 40px; height: 40px; border: 3px solid #333;
+            border-top-color: #00d9ff; border-radius: 50%;
+            animation: spin 1s linear infinite; margin: 0 auto 15px;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .error { background: rgba(255,0,0,0.1); border: 1px solid #f55; padding: 20px; border-radius: 10px; margin: 20px 0; }
+        table { width: 100%; border-collapse: collapse; background: rgba(255,255,255,0.03); border-radius: 10px; overflow: hidden; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #333; }
+        th { background: rgba(0, 217, 255, 0.1); color: #00d9ff; cursor: pointer; }
+        tr:hover { background: rgba(255,255,255,0.05); }
+        .profit-high { color: #00ff88; font-weight: bold; }
+        .profit-medium { color: #ffcc00; }
+        .days-urgent { color: #ff6b6b; font-weight: bold; }
+        .type-multi { color: #00d9ff; }
+        .type-binary { color: #ff8800; }
+        a { color: #00d9ff; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .title-cell { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .tip { background: rgba(0,255,136,0.1); border: 1px solid rgba(0,255,136,0.3); border-radius: 10px; padding: 15px; margin-bottom: 25px; }
+        .tip h3 { color: #00ff88; margin-bottom: 8px; }
+        .tip ul { margin-left: 20px; color: #aaa; }
+        .timestamp { text-align: center; color: #666; margin-top: 20px; font-size: 13px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🎯 Polymarket Arbitrage Scanner</h1>
+            <p class="subtitle">Détection d'opportunités où Σ(Yes) &lt; 100%</p>
+        </header>
+
+        <div class="controls">
+            <label style="color:#aaa">Profit min: <input type="number" id="minProfit" value="0.3" min="0" step="0.1" style="width:70px"> %</label>
+            <label style="color:#aaa">Trier par:
+                <select id="sortBy">
+                    <option value="annualized">Rendement annualisé</option>
+                    <option value="profit">Profit brut</option>
+                    <option value="days">Jours restants</option>
+                </select>
+            </label>
+            <button id="scanBtn" onclick="scan()">🔍 Scanner</button>
+        </div>
+
+        <div class="tip">
+            <h3>💡 Comment ça marche</h3>
+            <ul>
+                <li><strong>Multi-options:</strong> Si Σ(Yes) &lt; 100%, acheter tous les Yes = profit garanti</li>
+                <li>⚠️ Frais Polymarket ~2% à déduire du profit affiché</li>
+            </ul>
+        </div>
+
+        <div class="stats" id="stats" style="display:none">
+            <div class="stat-card"><div class="stat-value" id="statCount">0</div><div class="stat-label">Opportunités</div></div>
+            <div class="stat-card"><div class="stat-value" id="statAvg">0%</div><div class="stat-label">Profit moyen</div></div>
+            <div class="stat-card"><div class="stat-value" id="statShort">0</div><div class="stat-label">&lt; 7 jours</div></div>
+            <div class="stat-card"><div class="stat-value" id="statBest">0%</div><div class="stat-label">Meilleur ann.</div></div>
+        </div>
+
+        <div id="loading" class="loading" style="display:none">
+            <div class="spinner"></div>
+            <p>Scan en cours...</p>
+        </div>
+
+        <div id="error" class="error" style="display:none"></div>
+        <div id="results"></div>
+        <p class="timestamp" id="timestamp"></p>
+    </div>
+
+    <script>
+        let data = [];
+
+        async function scan() {
+            const btn = document.getElementById('scanBtn');
+            const loading = document.getElementById('loading');
+            const error = document.getElementById('error');
+            const results = document.getElementById('results');
+            const minProfit = document.getElementById('minProfit').value;
+
+            btn.disabled = true;
+            btn.textContent = '⏳ Scan...';
+            loading.style.display = 'block';
+            error.style.display = 'none';
+            results.innerHTML = '';
+            document.getElementById('stats').style.display = 'none';
+
+            try {
+                const res = await fetch('/api/scan?min_profit=' + minProfit);
+                const text = await res.text();
+                
+                let json;
+                try {
+                    json = JSON.parse(text);
+                } catch(e) {
+                    throw new Error('Réponse invalide: ' + text.substring(0, 100));
+                }
+
+                if (json.success) {
+                    data = json.opportunities || [];
+                    showStats(json);
+                    render();
+                    document.getElementById('timestamp').textContent = 
+                        'Mis à jour: ' + new Date(json.timestamp).toLocaleString('fr-FR');
+                } else {
+                    throw new Error(json.error || 'Erreur inconnue');
+                }
+            } catch (e) {
+                error.style.display = 'block';
+                error.innerHTML = '❌ ' + e.message + '<br><br>Vérifie que l\'API fonctionne: <a href="/api/scan" target="_blank">/api/scan</a>';
+            }
+
+            btn.disabled = false;
+            btn.textContent = '🔍 Scanner';
+            loading.style.display = 'none';
+        }
+
+        function showStats(json) {
+            document.getElementById('stats').style.display = 'grid';
+            document.getElementById('statCount').textContent = json.count || 0;
+            
+            if (data.length > 0) {
+                const avg = data.reduce((s, o) => s + o.profit_pct, 0) / data.length;
+                document.getElementById('statAvg').textContent = avg.toFixed(1) + '%';
+                
+                const short = data.filter(o => o.days && o.days < 7).length;
+                document.getElementById('statShort').textContent = short;
+                
+                const best = Math.max(...data.map(o => o.annualized || 0));
+                document.getElementById('statBest').textContent = best + '%';
+            }
+        }
+
+        function render() {
+            const sortBy = document.getElementById('sortBy').value;
+            const sorted = [...data].sort((a, b) => {
+                if (sortBy === 'annualized') return (b.annualized || 0) - (a.annualized || 0);
+                if (sortBy === 'profit') return b.profit_pct - a.profit_pct;
+                if (sortBy === 'days') return (a.days || 999) - (b.days || 999);
+                return 0;
+            });
+
+            if (sorted.length === 0) {
+                document.getElementById('results').innerHTML = '<p style="text-align:center;color:#888;padding:30px">Aucune opportunité trouvée</p>';
+                return;
+            }
+
+            let html = '<table><thead><tr><th>Marché</th><th>Type</th><th>Σ Yes</th><th>Profit</th><th>Jours</th><th>Ann.</th><th>Volume</th></tr></thead><tbody>';
+
+            for (const o of sorted) {
+                const profitClass = o.profit_pct >= 2 ? 'profit-high' : o.profit_pct >= 1 ? 'profit-medium' : '';
+                const daysClass = o.days !== null && o.days < 3 ? 'days-urgent' : '';
+                const typeClass = o.type === 'multi' ? 'type-multi' : 'type-binary';
+
+                html += `<tr>
+                    <td class="title-cell"><a href="${o.url}" target="_blank" title="${o.title}">${o.title}</a></td>
+                    <td class="${typeClass}">${o.type === 'multi' ? 'Multi(' + o.options + ')' : 'Binary'}</td>
+                    <td>${o.total_yes}</td>
+                    <td class="${profitClass}">${o.profit_pct}%</td>
+                    <td class="${daysClass}">${o.days !== null ? o.days + 'j' : '-'}</td>
+                    <td class="${o.annualized >= 100 ? 'profit-high' : ''}">${o.annualized ? o.annualized + '%' : '-'}</td>
+                    <td>$${o.volume ? o.volume.toLocaleString() : '-'}</td>
+                </tr>`;
+            }
+
+            html += '</tbody></table>';
+            document.getElementById('results').innerHTML = html;
+        }
+
+        document.getElementById('sortBy').onchange = render;
+        scan(); // Auto-scan on load
+    </script>
+</body>
+</html>
